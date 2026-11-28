@@ -1,0 +1,4 @@
+app/scores.json
+app/prefs.json
+__pycache__/
+.pytest_cache/
