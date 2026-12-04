@@ -41,7 +41,7 @@ body.v2 #main{max-width:1680px;margin:0 auto;padding:22px 26px 60px}
 .plantsvg2 .slab{font-size:13px;fill:#333}.plantsvg2 .slab.small{font-size:12px;fill:#555}.plantsvg2 .tlab{font-size:13px;font-weight:700;fill:#fff;paint-order:stroke;stroke:rgba(0,0,0,.35);stroke-width:2px}
 .plantsvg2 .dlab{font-size:14px;font-weight:700;fill:#191919}.plantsvg2 .wlab{font-size:16px;font-weight:750;fill:#0b8f6e}
 .plantsvg2 .stag{font-size:11.5px;fill:#191919}.plantsvg2 .snum{font-size:11px;font-weight:700;fill:#fff}
-.plantsvg2 .clock{font-size:14px;font-weight:650;fill:#fff}.plantsvg2 .idle{font-size:15px;font-weight:650;fill:#c8332f}
+.plantsvg2 .clock{font-size:14px;font-weight:650;fill:#fff}.plantsvg2 .idle{font-size:14px;font-weight:650;fill:#c8332f}
 .plantwrap .pgrid{grid-template-columns:minmax(0,2.2fr) minmax(0,1fr)}
 .phaselegend{display:flex;gap:16px;flex-wrap:wrap;font-size:12.5px;margin-top:8px}.phaselegend i{display:inline-block;width:22px;height:6px;border-radius:3px;margin-right:6px;vertical-align:middle}
 .phchip{color:#fff;border-radius:10px;padding:1px 8px;font-size:12px;white-space:nowrap}

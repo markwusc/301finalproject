@@ -19,10 +19,10 @@ function welcomeDiagram() {
   return `<svg viewBox="0 0 1060 560" class="wdiagram" role="img" aria-label="Labeled diagram of the solar Rankine plant">
   <rect x="0" y="0" width="1060" height="200" fill="#dcecff"/><rect x="0" y="200" width="1060" height="360" fill="#f7f8fa"/><line x1="0" x2="1060" y1="200" y2="200" stroke="#cfd6de"/>
   <g transform="translate(330 70)"><circle r="24" fill="#f2b705"/>${[0, 45, 90, 135, 180, 225, 270, 315].map((a) => `<line x1="0" y1="-32" x2="0" y2="-42" stroke="#f2b705" stroke-width="3" transform="rotate(${a})"/>`).join("")}</g>
-  <line x1="310" y1="88" x2="150" y2="150" stroke="#f2b705" stroke-width="3" stroke-dasharray="6 6"/>
-  <g transform="translate(130 160) rotate(-28)"><rect x="-80" y="-8" width="160" height="16" rx="2" fill="#f47230" stroke="#191919" stroke-width="1.5"/></g>
+  <line x1="306" y1="90" x2="134" y2="153" stroke="#f2b705" stroke-width="3" stroke-dasharray="6 6"/>
+  ${pipe("M 208 430 H 124 V 157", warm, 6)}${pipe("M 136 163 V 212 H 250 V 300", hot, 6)}
+  <g transform="translate(130 160) rotate(28)"><rect x="-80" y="-8" width="160" height="16" rx="2" fill="#f47230" stroke="#191919" stroke-width="1.5"/></g>
   <line x1="130" x2="130" y1="165" y2="200" stroke="#8a8a8a" stroke-width="4"/>
-  ${pipe("M 60 430 H 40 V 200 L 60 190", warm, 6)}${pipe("M 205 120 V 100 H 250 V 300", hot, 6)}
   <rect x="200" y="300" width="100" height="160" rx="8" fill="#e8dcc4" stroke="#a99671"/><rect x="208" y="308" width="84" height="144" rx="4" fill="#e0703a" stroke="#191919" stroke-width="1.5"/>
   ${pipe("M 292 330 H 400 V 330", hot, 6)}${pipe("M 400 420 H 330 V 440 H 292", warm, 6)}
   <rect x="400" y="300" width="130" height="130" rx="8" fill="#fff3ea" stroke="#191919" stroke-width="1.5"/>
@@ -35,7 +35,7 @@ function welcomeDiagram() {
   <circle cx="615" cy="470" r="26" fill="#fff" stroke="#191919" stroke-width="1.5"/>
   <g transform="translate(615 470)">${[0, 90, 180, 270].map((a) => `<path d="M 0 0 Q 8 -10 4 -20" fill="none" stroke="#257de0" stroke-width="3" transform="rotate(${a})"/>`).join("")}</g>
   ${dot(660, 470, 1)}${dot(615, 425, 2)}${dot(700, 278, 3)}${dot(800, 322, 4)}
-  ${lab(130, 125, "Solar collector")}${lab(250, 485, "Storage tank")}${lab(465, 290, "Evaporator")}${lab(750, 208, "Turbine")}${lab(920, 390, "Condenser")}${lab(615, 512, "Pump")}
+  ${lab(130, 100, "Solar collector")}${lab(250, 485, "Storage tank")}${lab(465, 290, "Evaporator")}${lab(750, 208, "Turbine")}${lab(920, 390, "Condenser")}${lab(615, 512, "Pump")}
   ${note(830, 236, ["3 → 4  Turbine", "vapour expands from high to low", "pressure and spins the turbine:", "work out, w_t = h3 − h4"])}
   ${note(894, 330, ["4 → 1  Condenser", "vapour condenses to liquid,", "heat goes to the air"])}
   ${note(700, 512, ["1 → 2  Pump", "raises the liquid to boiler", "pressure: small work in"])}

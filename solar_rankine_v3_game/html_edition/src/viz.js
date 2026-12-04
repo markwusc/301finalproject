@@ -22,19 +22,40 @@ function plantScene(r) {
   // ---- sun
   const sunG = el("g", {}, svg), sun = el("circle", { r: 20, fill: "#f2b705" }, sunG);
   for (let i = 0; i < 8; i++) el("line", { x1: 0, y1: -28, x2: 0, y2: -36, stroke: "#f2b705", "stroke-width": 3, transform: `rotate(${i * 45})`, class: "ray" }, sunG);
+  // ---- layout. Pipes run on fixed lanes so no two lines cross for any collector area, tank volume or tilt:
+  //   collector loop  : two risers beside the collector stand; cold supply along y = yLow, hot return just below the ground line (yHot)
+  //   evaporator loop : hot supply from the upper tank wall via x = xJ into the evaporator's left side;
+  //                     cold return out of the evaporator's bottom, down to y = yLow, back to the tank
+  //   refrigerant     : entirely to the right of the evaporator (x >= eX + eW)
+  //   sun             : always to the right of the collector, so its ray never meets a pipe
+  const colW = 60 + 7 * c.area, colX = 70, colY = 150, px = colX + colW / 2;
+  const tH = 120 + 0.08 * c.tank_L, tW = 70 + 0.03 * c.tank_L, tX = 330 - tW / 2, tY = 555 - tH;
+  const insW = Math.min(14, 1 + (G.thicknessOf(c) || 1) * 0.9);
+  const eX = 470, eY = 330, eW = 120, eH = 90;
+  const yHot = 256, yLow = tY + tH - 30, ySup = tY + 32, xJ = 440;
+  const sunX = (f) => 380 + Math.max(-0.1, Math.min(1.1, f)) * (W - 500);
+  const water = (d) => el("path", { d, fill: "none", "stroke-width": 5, "stroke-linecap": "round", "stroke-linejoin": "round", class: "flow" }, svg);
   // ---- collector: size follows the area, angle follows tracking or tilt
-  const colW = 60 + 7 * c.area, colX = 70, colY = 205;
+  el("line", { x1: px, x2: px, y1: colY, y2: 250, stroke: "#8a8a8a", "stroke-width": 4 }, svg);
+  // collector loop (water): tank bottom -> collector, collector -> tank top
+  // the risers stop where they meet the panel's underside, so the tilted panel never crosses a pipe
+  const RX = 6, angMax = Math.min(85, Math.acos(RX / (0.9 * colW / 2)) * 180 / Math.PI);   // steepest angle at which a riser still meets the panel
+  const risers = (ang) => { const tn = Math.tan(Math.max(-angMax, Math.min(angMax, ang)) * Math.PI / 180);
+    cIn.setAttribute("d", `M ${tX} ${yLow} H ${px - RX} V ${(colY - RX * tn).toFixed(1)}`);
+    cOut.setAttribute("d", `M ${px + RX} ${(colY + RX * tn).toFixed(1)} V ${yHot} H ${tX + tW / 2} V ${tY}`); };
+  const cIn = water(""), cOut = water("");
+  risers(0);
   const colG = el("g", {}, svg);
   const colPanel = el("rect", { x: -colW / 2, y: -7, width: colW, height: 14, rx: 2, fill: "#f47230", stroke: "#191919", "stroke-width": 1.5 }, colG);
   const nPanels = Math.max(1, Math.round(c.area / 2));
   for (let i = 1; i < nPanels; i++) el("line", { x1: -colW / 2 + colW * i / nPanels, x2: -colW / 2 + colW * i / nPanels, y1: -7, y2: 7, stroke: "#7a3412", "stroke-width": 1 }, colG);
   const beam = el("line", { stroke: "#f2b705", "stroke-width": 3, "stroke-dasharray": "6 6", class: "flow", opacity: 0.9 }, svg);
-  el("line", { x1: colX + colW / 2, x2: colX + colW / 2, y1: colY, y2: 250, stroke: "#8a8a8a", "stroke-width": 4 }, svg);
   el("rect", { x: 8, y: 8, width: 360, height: 28, rx: 8, fill: "rgba(255,255,255,0.85)" }, svg);
   const colLab = el("text", { x: 18, y: 27, class: "slab" }, svg);
   // ---- tank: height and width follow the volume, layers coloured by temperature
-  const tH = 120 + 0.08 * c.tank_L, tW = 70 + 0.03 * c.tank_L, tX = 330 - tW / 2, tY = 555 - tH;
-  const insW = Math.min(14, 1 + (G.thicknessOf(c) || 1) * 0.9);
+  // evaporator water loop: tank top -> evaporator (left side), evaporator (bottom) -> tank bottom
+  const eIn = water(`M ${tX + tW} ${ySup} H ${xJ} V ${eY + 25} H ${eX}`);
+  const eOut = water(`M ${eX + 30} ${eY + eH} V ${yLow} H ${tX + tW}`);
   el("rect", { x: tX - insW, y: tY - insW, width: tW + 2 * insW, height: tH + 2 * insW, rx: 10, fill: "#e8dcc4", stroke: "#a99671" }, svg);
   const layerRects = [];
   for (let j = 0; j < n; j++) layerRects.push(el("rect", { x: tX, y: tY + tH * j / n, width: tW, height: tH / n + 0.5, fill: "#888" }, svg));
@@ -43,14 +64,6 @@ function plantScene(r) {
   const tankBot = el("text", { x: tX + tW / 2, y: tY + tH - 8, "text-anchor": "middle", class: "tlab" }, svg);
   const tankLab = el("text", { x: tX + tW / 2, y: 585, "text-anchor": "middle", class: "slab" }, svg);
   const lossTxt = el("text", { x: tX - insW - 6, y: tY + tH / 2, "text-anchor": "end", class: "slab small" }, svg);
-  // collector loop (water): tank bottom -> collector, collector -> tank top
-  const water = (d) => el("path", { d, fill: "none", "stroke-width": 5, "stroke-linecap": "round", class: "flow" }, svg);
-  const cIn = water(`M ${tX} ${tY + tH - 15} H ${colX + 10} V ${colY + 30}`);
-  const cOut = water(`M ${colX + colW - 10} ${colY - 8} V 150 H ${tX + tW / 2} V ${tY}`);
-  // evaporator water loop: tank top -> evaporator -> tank bottom
-  const eX = 470, eY = 330, eW = 120, eH = 90;
-  const eIn = water(`M ${tX + tW} ${tY + 20} H ${eX} V ${eY + 20}`);
-  const eOut = water(`M ${eX} ${eY + eH - 15} H ${tX + tW + 20} V ${tY + tH - 15} H ${tX + tW}`);
   el("rect", { x: eX, y: eY, width: eW, height: eH, rx: 6, fill: "#fff3ea", stroke: "#191919", "stroke-width": 1.5 }, svg);
   el("path", { d: `M ${eX + 15} ${eY + 25} q 15 -12 30 0 t 30 0 t 30 0 M ${eX + 15} ${eY + 45} q 15 -12 30 0 t 30 0 t 30 0 M ${eX + 15} ${eY + 65} q 15 -12 30 0 t 30 0 t 30 0`, fill: "none", stroke: "#c8332f", "stroke-width": 2, opacity: 0.6 }, svg);
   el("text", { x: eX + eW / 2, y: eY - 8, "text-anchor": "middle", class: "dlab" }, svg).textContent = "Evaporator";
@@ -88,12 +101,13 @@ function plantScene(r) {
     el("text", { x, y: y + 4, "text-anchor": "middle", class: "snum" }, g).textContent = String(i + 1); return g; });
   el("rect", { x: W - 330, y: 8, width: 322, height: 28, rx: 8, fill: "rgba(16,35,63,0.78)" }, svg);
   const clockTxt = el("text", { x: W - 18, y: 27, "text-anchor": "end", class: "clock" }, svg);
-  const idle = el("text", { x: 760, y: 455, "text-anchor": "middle", class: "idle" }, svg);
+  const idleG = el("g", { class: "idlepill" }, svg), idleRect = el("rect", { x: W - 330, y: 42, width: 322, height: 26, rx: 8, fill: "rgba(255,255,255,0.94)", stroke: "#c8332f" }, idleG);
+  const idle = el("text", { x: W - 18, y: 60, "text-anchor": "end", class: "idle" }, idleG);
   // failure overlays: a red dashed outline and label per device, and a banner
   const failBox = (x, y, w, hh, lab) => { const g = el("g", { class: "failbox" }, svg); el("rect", { x, y, width: w, height: hh, rx: 10 }, g);
     const t = el("text", { x: x + w / 2, y: y - 6, "text-anchor": "middle", class: "faillab" }, g); t.textContent = lab; g.style.display = "none"; return g; };
   const FB = { pump: failBox(pX - 40, pY - 40, 80, 80, "TRIPPED"), collector: failBox(colX - 14, colY - 50, colW + 28, 85, "TRACKER FROZEN"),
-    charging: failBox(tX - insW - 12, 140, tW + 2 * insW + 24, 20, "CHARGING LINE BLOCKED"), evaporator: failBox(eX - 10, eY - 26, eW + 20, eH + 36, "BACKUP FLOW"),
+    charging: failBox(px - 4, yHot - 12, tX + tW / 2 + 16 - px, 24, "CHARGING LINE BLOCKED"), evaporator: failBox(eX - 10, eY - 26, eW + 20, eH + 36, "BACKUP FLOW"),
     turbine: failBox(tbX - 62, tbY - 92, 124, 160, "TRIPPED"), condenser: failBox(cX - 10, cY - 26, cW + 20, cH + 36, "FAN OFF") };
   const FBLAB = Object.fromEntries(Object.entries(FB).map(([k, g]) => [k, g.lastChild.textContent]));
   const banner = el("g", { class: "failbanner" }, svg), bRect = el("rect", { x: W - 330, y: 42, width: 322, height: 26, rx: 8 }, banner), bTxt = el("text", { x: W - 18, y: 60, "text-anchor": "end" }, banner);
@@ -119,24 +133,26 @@ function plantScene(r) {
     const day = Math.max(0, Math.min(1, (alt + 6) / 20));
     sky.setAttribute("fill", `rgb(${Math.round(30 + 190 * day)},${Math.round(40 + 196 * day)},${Math.round(80 + 175 * day)})`);
     const frac = (clock - si.sunrise) / (si.sunset - si.sunrise);
-    const sx = 120 + Math.max(-0.1, Math.min(1.1, frac)) * (W - 240), sy = 240 - Math.max(-2, alt) * 2.6;
+    const sx = sunX(frac), sy = 240 - Math.max(-2, alt) * 2.6;
     sunG.setAttribute("transform", `translate(${sx.toFixed(1)} ${sy.toFixed(1)})`); sunG.style.opacity = alt > 0 ? 1 : 0.15;
     // collector angle: tracking faces the sun; fixed shows the tilt
-    const trackAng = (k) => { const a2 = S.alt[k], f2 = (S.clock[k] - si.sunrise) / (si.sunset - si.sunrise), sx2 = 120 + Math.max(-0.1, Math.min(1.1, f2)) * (W - 240);
-      return a2 > 0 ? -(90 - a2) * (sx2 < colX + colW / 2 ? -1 : 1) : 0; };
+    const trackAng = (k) => { const a2 = S.alt[k], f2 = (S.clock[k] - si.sunrise) / (si.sunset - si.sunrise), sx2 = sunX(f2);
+      return a2 > 0 ? (90 - a2) * (sx2 < px ? -1 : 1) : 0; };
     // a tracker without power stays at the angle it had when the failure started
     const frz = c.tracking ? r.info.faults.find(([k, a0, b0]) => (k === "collector" || k === "outage") && r.t[i] >= a0 && r.t[i] < b0) : null;
-    const ang = c.tracking ? trackAng(frz ? idxAt(r, frz[1]) : i) : -c.tilt;
-    colG.setAttribute("transform", `translate(${colX + colW / 2} ${colY}) rotate(${ang.toFixed(1)})`);
+    const ang = c.tracking ? trackAng(frz ? idxAt(r, frz[1]) : i) : c.tilt;   // fixed: tilted toward the sun's side (equator-facing)
+    colG.setAttribute("transform", `translate(${px} ${colY}) rotate(${ang.toFixed(1)})`);
+    risers(ang);
     const e = Math.max(0, Math.min(1, S.Qcol[i] / Math.max(1, 600 * c.area)));
     colPanel.setAttribute("fill", S.G[i] > 1 ? `rgba(244,114,48,${(0.25 + 0.75 * e).toFixed(2)})` : "#9aa3b2");
-    if (alt > 0 && S.G[i] > 1) { beam.setAttribute("x1", sx); beam.setAttribute("y1", sy); beam.setAttribute("x2", colX + colW / 2); beam.setAttribute("y2", colY); beam.style.display = ""; } else beam.style.display = "none";
+    if (alt > 0 && S.G[i] > 1) { beam.setAttribute("x1", sx); beam.setAttribute("y1", sy); beam.setAttribute("x2", px); beam.setAttribute("y2", colY); beam.style.display = ""; } else beam.style.display = "none";
     const inc = G.incidenceDeg(S.cos_i[i]);
     colLab.textContent = `Collector ${c.area} m^2: ${(S.Qcol[i] / 1000).toFixed(2)} kW` + (alt > 0 ? (c.tracking ? " (tracking)" : `, incidence ${Number.isFinite(inc) ? inc.toFixed(0) : "-"} deg`) : "");
     // tank layers
     for (let j = 0; j < n; j++) layerRects[j].setAttribute("fill", tempColour(r.layers[j][i]));
-    tankTop.textContent = n > 1 ? `top ${r.layers[0][i].toFixed(1)} C` : `${r.layers[0][i].toFixed(1)} C`;
-    tankBot.textContent = n > 1 ? `bottom ${r.layers[n - 1][i].toFixed(1)} C` : "";
+    const wide = tW >= 105;                                          // room for "top"/"bottom" inside the tank walls
+    tankTop.textContent = n > 1 && wide ? `top ${r.layers[0][i].toFixed(1)} C` : `${r.layers[0][i].toFixed(1)} C`;
+    tankBot.textContent = n > 1 ? `${wide ? "bottom " : ""}${r.layers[n - 1][i].toFixed(1)} C` : "";
     tankLab.textContent = `Tank ${c.tank_L} L, ${n > 1 ? "stratified" : "uniform"}: ${S.E_tank_kWh[i] >= 0 ? "+" : ""}${S.E_tank_kWh[i].toFixed(2)} kWh stored`;
     lossTxt.textContent = `loss ${S.Qloss[i].toFixed(0)} W`;
     const mc = S.Qcol[i] > 1 ? 1 : 0;
@@ -168,6 +184,9 @@ function plantScene(r) {
     if (F.length) { bTxt.textContent = "FAILURE: " + F.map((k) => G.FAULTS[k].title).join(" + ") + (F.includes("turbine") && run ? " (bypassed, no work)" : ""); try { const bb = bTxt.getBBox(); bRect.setAttribute("x", bb.x - 12); bRect.setAttribute("width", bb.width + 24); } catch (e) { /* not rendered */ } }
     const why = F.includes("outage") ? "Power outage: pump stopped" : F.includes("pump") ? "Pump tripped" : F.includes("evaporator") && r.layers[0][i] < r.config.Te + r.config.superheat + G.PINCH_FAIL ? `Evaporator on backup: needs the tank above ${(r.config.Te + r.config.superheat + G.PINCH_FAIL).toFixed(1)} C` : null;
     idle.textContent = run ? "" : why || (r.config.pump_on ? (r.layers[0][i] < r.config.T_start ? `Idle: tank top ${r.layers[0][i].toFixed(1)} C is below the ${r.config.T_start} C start` : "Idle: lift too small") : "Pump off");
+    idleG.style.display = run ? "none" : "";
+    if (!run) { const y0 = F.length ? 74 : 42; idleRect.setAttribute("y", y0); idle.setAttribute("y", y0 + 18);
+      try { const bb = idle.getBBox(); idleRect.setAttribute("x", bb.x - 12); idleRect.setAttribute("width", bb.width + 24); } catch (e) { /* not rendered */ } }
   }
   return { svg, update };
 }

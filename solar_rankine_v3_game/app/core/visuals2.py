@@ -127,15 +127,30 @@ def plant_animation(r: PlantResult, hours: float = 24.0, every_min: float = 30.0
     tH = 1.2 + 0.0008 * c.tank_L
     tW = 0.7 + 0.0003 * c.tank_L
     tX, tY = 3.3 - tW / 2, 0.75
-    colL = 0.6 + 0.07 * c.area
-    colX, colY = 1.0, 4.45
+    colL = 0.6 + 0.06 * c.area                  # at most 1.8: a steep 20 m^2 panel still fits between the ground (4.0) and the labels
+    colX, colY = 1.0, 5.0
     eX, eY, eW, eH = 4.7, 2.1, 1.2, 0.9
     tbX, tbY, pX, pY, cX, cY, cW, cH = 8.2, 3.3, 6.6, 1.05, 8.4, 0.8, 1.4, 0.8
+    # Pipes run on fixed lanes so no two lines cross for any collector area, tank volume or tilt (same layout as the
+    # website): collector risers beside the stand, hot return just below the ground line (y_hot), cold lines along
+    # y_low; the evaporator takes hot water in on its left side and returns it from its bottom; the refrigerant loop
+    # stays right of the evaporator; the sun stays right of the collector.
+    pvx = colX + colL / 2                       # collector pivot (top of the stand)
+    y_hot, y_low, y_sup, x_j, rx = 3.88, tY + 0.35, tY + tH - 0.32, 4.3, 0.1
+
+    def risers(tilt_deg, facing):
+        """Collector-loop pipes; each riser stops where it meets the panel, so the tilted panel never crosses a pipe."""
+        amax = min(85.0, math.degrees(math.acos(rx / (0.9 * colL / 2))))   # steepest angle at which a riser still meets the panel
+        tn = math.tan(math.radians(max(-amax, min(amax, tilt_deg)))) * facing
+        return ([(tX, y_low), (pvx - rx, y_low), (pvx - rx, colY + rx * tn)],
+                [(pvx + rx, colY - rx * tn), (pvx + rx, y_hot), (tX + tW / 2, y_hot), (tX + tW / 2, tY + tH)])
+
+    c_in0, c_out0 = risers(0.0, 1)
     pipes = {
-        "col_in": [(tX, tY + 0.15), (colX - 0.1, tY + 0.15), (colX - 0.1, colY - 0.3)],
-        "col_out": [(colX + colL * 0.9, colY + 0.3), (colX + colL * 0.9, 5.4), (tX + tW / 2, 5.4), (tX + tW / 2, tY + tH)],
-        "ev_in": [(tX + tW, tY + tH - 0.2), (eX, tY + tH - 0.2), (eX, eY + eH - 0.2)],
-        "ev_out": [(eX, eY + 0.15), (tX + tW + 0.2, eY + 0.15), (tX + tW + 0.2, tY + 0.15), (tX + tW, tY + 0.15)],
+        "col_in": c_in0,
+        "col_out": c_out0,
+        "ev_in": [(tX + tW, y_sup), (x_j, y_sup), (x_j, eY + eH - 0.25), (eX, eY + eH - 0.25)],
+        "ev_out": [(eX + 0.3, eY), (eX + 0.3, y_low), (tX + tW, y_low)],
         "r2": [(pX, pY + 0.26), (pX, eY + 0.2), (eX + eW, eY + 0.2)],
         "r3": [(eX + eW, eY + eH - 0.25), (tbX - 0.5, eY + eH - 0.25), (tbX - 0.5, tbY - 0.1)],
         "r4": [(tbX + 0.5, tbY - 0.4), (cX + 0.4, tbY - 0.4), (cX + 0.4, cY + cH)],
@@ -158,13 +173,14 @@ def plant_animation(r: PlantResult, hours: float = 24.0, every_min: float = 30.0
                            fillcolor=f"rgb({int(30 + 190 * day)},{int(40 + 196 * day)},{int(80 + 175 * day)})"))
         # collector: tracking faces the sun, fixed shows the tilt
         frac = (clock - sc.sunrise) / (24 - 2 * sc.sunrise)
-        sx, sy = 1.2 + max(-0.1, min(1.1, frac)) * 8.6, 4.2 + max(-2, alt) * 0.022
+        sun_x = lambda f: 3.6 + max(-0.1, min(1.1, f)) * 6.2
+        sx, sy = sun_x(frac), 4.2 + max(-2, alt) * 0.022
         F = faults_at_sample(r, i) if r.windows else []
         frz = next((w for w in r.windows if w[0] in ("collector", "outage") and w[1] <= r.t[i] < w[2]), None) if c.tracking else None
         if frz is not None:                       # a tracker without power keeps the angle it had when the failure began
             j0 = int(np.argmin(np.abs(r.t - frz[1])))
             alt0, f0 = S["alt"][j0], (S["clock"][j0] - sc.sunrise) / (24 - 2 * sc.sunrise)
-            sx0 = 1.2 + max(-0.1, min(1.1, f0)) * 8.6
+            sx0 = sun_x(f0)
             tilt, facing = ((90 - alt0) if alt0 > 0 else 0.0), (1 if sx0 >= colX + colL / 2 else -1)
         else:
             tilt = (90 - alt) if (c.tracking and alt > 0) else (c.tilt if not c.tracking else 0.0)
@@ -174,7 +190,8 @@ def plant_animation(r: PlantResult, hours: float = 24.0, every_min: float = 30.0
         x0, y0 = cx - facing * hl * math.cos(a), cy + hl * math.sin(a)
         x1, y1 = cx + facing * hl * math.cos(a), cy - hl * math.sin(a)
         e = max(0.0, min(1.0, S["Qcol"][i] / max(1.0, 600 * c.area)))
-        data.append(go.Scatter(x=[x0, x1], y=[y0, y1], mode="lines", line=dict(color=f"rgba(244,114,48,{0.25 + 0.75 * e:.2f})" if S["G"][i] > 1 else "#9aa3b2", width=12), hoverinfo="skip"))
+        panel = go.Scatter(x=[x0, x1], y=[y0, y1], mode="lines", line=dict(color=f"rgba(244,114,48,{0.25 + 0.75 * e:.2f})" if S["G"][i] > 1 else "#9aa3b2", width=12), hoverinfo="skip")
+        pipes["col_in"], pipes["col_out"] = risers(tilt, facing)
         data.append(go.Scatter(x=[sx], y=[sy], mode="markers", marker=dict(size=26 if alt > 0 else 10, color="#f2b705" if alt > 0 else "#888"), hoverinfo="skip"))
         # tank layers
         for j in range(n):
@@ -208,6 +225,7 @@ def plant_animation(r: PlantResult, hours: float = 24.0, every_min: float = 30.0
             refr = name.startswith("r")
             data.append(go.Scatter(x=[p[0] for p in pts], y=[p[1] for p in pts], mode="lines",
                                    line=dict(color=col[name], width=wref if refr else 5), hoverinfo="skip"))
+        data.append(panel)
         # moving flow dots
         for name, pts in pipes.items():
             moving = (S["Qcol"][i] > 1) if name.startswith("col") else run
@@ -238,8 +256,8 @@ def plant_animation(r: PlantResult, hours: float = 24.0, every_min: float = 30.0
                    if s else f"<b>{j+1} {names[j]}</b><br>idle")
             ann.append(dict(x=x, y=y, text=txt, showarrow=False, align="left", xanchor="left", font=dict(size=10), bgcolor="rgba(255,255,255,0.92)", bordercolor="#cfd6de"))
         # failures: red dashed outline and label on each failed device, banner under the clock
-        boxes = dict(pump=(pX - 0.4, pY - 0.4, pX + 0.4, pY + 0.4, "TRIPPED"), collector=(colX - 0.15, colY - 0.55, colX + colL + 0.15, colY + 0.55, "TRACKER FROZEN"),
-                     charging=(tX - 0.15, 5.25, tX + tW + 0.15, 5.55, "CHARGING LINE BLOCKED"), evaporator=(eX - 0.1, eY - 0.1, eX + eW + 0.1, eY + eH + 0.35, "BACKUP FLOW"),
+        boxes = dict(pump=(pX - 0.4, pY - 0.4, pX + 0.4, pY + 0.4, "TRIPPED"), collector=(colX - 0.15, colY - 0.6, colX + colL + 0.15, colY + 0.6, "TRACKER FROZEN"),
+                     charging=(pvx + rx - 0.1, y_hot - 0.12, tX + tW / 2 + 0.12, y_hot + 0.12, "CHARGING LINE BLOCKED"), evaporator=(eX - 0.1, eY - 0.1, eX + eW + 0.1, eY + eH + 0.35, "BACKUP FLOW"),
                      turbine=(tbX - 0.62, tbY - 0.95, tbX + 0.62, tbY + 0.95, "TRIPPED"), condenser=(cX - 0.1, cY - 0.1, cX + cW + 0.1, cY + cH + 0.35, "FAN OFF"))
         show = {}
         for kf in F:
@@ -258,7 +276,8 @@ def plant_animation(r: PlantResult, hours: float = 24.0, every_min: float = 30.0
             why = ("Power outage: pump stopped" if "outage" in F else "Pump tripped" if "pump" in F
                    else f"Evaporator on backup: needs the tank above {c.Te + c.superheat + 20:.1f} C" if "evaporator" in F
                    else "Idle: tank below the start temperature" if c.pump_on else "Pump off")
-            ann.append(dict(x=7.4, y=2.3, text=why, showarrow=False, font=dict(color=RED, size=13)))
+            ann.append(dict(x=W - 0.1, y=5.75 - (0.35 if F else 0.0), xanchor="right", text=why, showarrow=False, bgcolor="rgba(255,255,255,0.94)",
+                            bordercolor=RED, font=dict(color=RED, size=13)))
         return data, shapes, ann
 
     frames = []
