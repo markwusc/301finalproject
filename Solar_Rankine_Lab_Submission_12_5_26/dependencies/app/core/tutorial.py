@@ -1,9 +1,9 @@
 """
 v3 welcome page text and the guided tutorial steps for the Streamlit edition.
 
-The website points at each part of the screen with a spotlight; Streamlit cannot, so every step
-says WHERE to look ("Sidebar > Collector > Collector area") and the panel walks through the same
-explanations. Text mirrors html_edition/src/tutorial.js; HTML tags are rendered with
+Like the website, each step dims the page and spotlights the part it explains (SPOTS below, drawn by
+tutorial_spot.js) in a floating step card; every step also says WHERE to look ("Sidebar > Collector > Collector area").
+Text mirrors html_edition/src/tutorial.js; HTML tags are rendered with
 st.markdown(unsafe_allow_html=True).
 """
 from __future__ import annotations
@@ -98,7 +98,7 @@ STEPS = [
     dict(where="Main area: the row of six numbers", title="Results",
          text="The day in six numbers: total and peak net work, heat collected and lost, hours run after sunset, and efficiencies.",
          more="Net work W<sub>net</sub> = turbine work − pump work: the useful energy actually delivered. Cycle efficiency η = W<sub>net</sub> / Q<sub>in</sub>: the share of the heat put into the refrigerant that came out as work. Solar to work = W<sub>net</sub> / all the sunlight that hit the collector. Second-law efficiency compares W<sub>net</sub> with the most work that heat could ever give in a perfect plant (its exergy): 100 % would mean no losses at all."),
-    dict(where="Right column: Change summary", title="Change summary",
+    dict(where="Below the result tabs: Change summary", title="Change summary",
          text="Every run is compared with the previous one, device by device. ▲ went up, ▼ went down, and each line says why. Look at what your bigger collector changed.",
          more="Undo run in the sidebar brings back the previous settings and result if a change made things worse."),
     dict(where="Main area: the coloured notes under the numbers", title="Warnings and checks",
@@ -142,6 +142,47 @@ STEPS = [
          text="That's the whole screen. Next, try a game mode: <b>Max Total Output</b> is a good first challenge, <b>Survive 24 h</b> needs a plant that runs all night, "
               "and <b>Equipment Failure</b> breaks something and asks you to ride it out. Switch to <b>Engineer</b> when you want the full model."),
 ]
+
+
+_PLANT = ".st-key-fit_plant"
+_TAG = _PLANT + " g.annotation|"
+_TABS = [".st-key-tut_tabs [role=tablist]", ".st-key-tut_tabs [role=tabpanel]"]
+_PLANT_TAB, _DEVICES_TAB, _TS_TAB, _ENERGY_TAB, _STORAGE_TAB, _DAY_TAB = 0, 1, 2, 3, 4, 5
+# Spotlight for each step (by title): CSS selectors of the parts to light up ("selector|text" keeps only the
+# elements containing that text) and the results tab to open first. No entry = dim the page, card only.
+# The .st-key-* classes come from the keys given to containers and widgets in app.py.
+SPOTS = {
+    "Scenario briefing": ([".st-key-tut_brief"], None),
+    "Settings": (['[data-testid="stSidebar"]'], None),
+    "Collector area": ([".st-key-w_area"], None),
+    "Defocus temperature": ([".st-key-w_T_max"], None),
+    "Tank volume": ([".st-key-w_tank_L"], None),
+    "Insulation": ([".st-key-w_insulation", ".st-key-w_ins_cm"], None),
+    "Evaporating temperature": ([".st-key-w_Te"], None),
+    "Condensing temperature": ([".st-key-w_Tc"], None),
+    "Plant start temperature": ([".st-key-w_T_start"], None),
+    "Pump power": ([".st-key-w_pump_W"], None),
+    "Try it: a bigger collector": ([".st-key-w_area", ".st-key-run_btn"], None),
+    "Results": ([".st-key-tut_results"], None),
+    "Change summary": ([".st-key-tut_summary"], None),
+    "Warnings and checks": ([".st-key-tut_warn"], None),
+    "The animated plant": ([_PLANT], _PLANT_TAB),
+    "State tags": ([_TAG + "Pump inlet", _TAG + "Evaporator inlet", _TAG + "Turbine inlet", _TAG + "Turbine exit"], _PLANT_TAB),
+    "Pressure across the turbine": ([_TAG + "Turbine inlet", _TAG + "Turbine exit"], _PLANT_TAB),
+    "Play the day": ([_PLANT + " .updatemenu-container", _PLANT + " .slider-container"], _PLANT_TAB),
+    "Animated T-s diagram": ([_PLANT + " .subplot.x2y2", _PLANT + " .updatemenu-container"], _PLANT_TAB),
+    "Phase colours": ([".st-key-tut_legend"], _PLANT_TAB),
+    "Devices": (_TABS, _DEVICES_TAB),
+    "Energy balance": (_TABS, _ENERGY_TAB),
+    "Storage": (_TABS, _STORAGE_TAB),
+    "Day plots": (_TABS, _DAY_TAB),
+    "Try it: colder condenser": ([".st-key-w_Tc", ".st-key-run_btn"], None),
+}
+
+
+def spot_for(step: dict, index: int) -> dict:
+    targets, tab = SPOTS.get(step["title"], ([], None))
+    return {"step": index, "targets": targets, "tab": tab}
 
 
 def try_done(kind: str, run, base_id) -> bool:

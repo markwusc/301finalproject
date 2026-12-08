@@ -256,7 +256,7 @@ def study_results(try_study, play_mode):
     s = next(x for x in STUDIES if x["nav"] == pick)
     a, b = st.columns([4, 1])
     a.markdown(f"#### {s['title']}")
-    a.markdown(f"<span style='color:#6b7480;font-size:0.9rem'>{subs(s['setup'])}</span>", unsafe_allow_html=True)
+    a.markdown(f"<span style='opacity:0.75;font-size:0.9rem'>{subs(s['setup'])}</span>", unsafe_allow_html=True)
     if "tryMode" in s:
         b.button(s["tryLabel"], type="primary", on_click=play_mode, args=(s["tryMode"],), key=f"try_{s['id']}")
     else:
@@ -299,9 +299,11 @@ def eq_block(n, title, eqs, live, note=None):
         st.markdown(f"**{n}. {title}**")
         html("".join(f"<div style='font-family:Cambria,Georgia,serif;font-size:1.02rem;margin:2px 0 4px 0'>{e}</div>" for e in eqs))
         if live:
-            html("<div style='background:#f4f8fd;border-left:3px solid #257de0;padding:6px 10px;margin:6px 0;font-size:0.93rem'>" + "<br>".join(live) + "</div>")
+            # a translucent blue tint and the theme's own text colour: readable on light and dark backgrounds
+            html("<div style='background:rgba(37,125,224,0.13);border-left:3px solid #257de0;padding:6px 10px;margin:6px 0;font-size:0.93rem;color:inherit'>"
+                 + "<br>".join(live) + "</div>")
         if note:
-            html(f"<div style='color:#6b7480;font-size:0.85rem'>{note}</div>")
+            html(f"<div style='opacity:0.75;font-size:0.85rem'>{note}</div>")
 
 
 @st.cache_resource(show_spinner=False)

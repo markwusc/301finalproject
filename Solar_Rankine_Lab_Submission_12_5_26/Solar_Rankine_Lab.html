@@ -190,6 +190,12 @@ body.v2 #main{max-width:1680px;margin:0 auto;padding:22px 26px 60px}
 .plantsvg2 .faillab{font-size:12px;font-weight:800;fill:#c8332f;letter-spacing:.04em;paint-order:stroke;stroke:#fff;stroke-width:3px}
 .plantsvg2 .failbanner rect{fill:#c8332f}.plantsvg2 .failbanner text{font-size:13.5px;font-weight:750;fill:#fff}
 @keyframes failblink{50%{stroke-opacity:.35}}
+/* night sky: twinkling stars, a light label, and failure labels that sit over the dark sky */
+.plantsvg2 .star{animation:twinkle 2.4s ease-in-out infinite}
+@keyframes twinkle{50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){.plantsvg2 .star{animation:none}}
+.plantsvg2 .nightlab text{font-size:13px;font-weight:600;fill:#eef2fb}
+.plantsvg2 .failbox.onsky .faillab{fill:#ffd2cf;stroke:rgba(120,20,20,.85)}
 
 /* v3: welcome page and tutorial */
 .hometop{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.hometop h1{margin-bottom:0}
@@ -1910,6 +1916,32 @@ const tempColour = (T, lo = 15, hi = 98) => { const f = Math.max(0, Math.min(1, 
   const mix = (p, q, u) => p.map((v, i) => Math.round(v + u * (q[i] - v)));
   const c = f < 0.5 ? mix(a, m, f * 2) : mix(m, b, (f - 0.5) * 2); return `rgb(${c.join(",")})`; };
 
+/* colours as [r, g, b]; mixColour blends from cOff (f = 0) to cOn (f = 1) */
+const rgbOf = (col) => col.startsWith("#") ? [1, 3, 5].map((k) => parseInt(col.slice(k, k + 2), 16)) : col.slice(col.indexOf("(") + 1, col.indexOf(")")).split(",").slice(0, 3).map(Number);
+const mixColour = (cOff, cOn, f) => { const a = rgbOf(cOff), b = rgbOf(cOn), u = Math.max(0, Math.min(1, f)); return `rgb(${a.map((v, k) => Math.round(v + u * (b[k] - v))).join(",")})`; };
+
+/* Visual flow fade (the physics is unchanged): each loop's drawing level eases towards 1 while it runs and towards 0 when
+ * it stops, building up over about 15 min at start-up and coasting down over about 40 min. Below FLOW_MIN a loop is drawn stopped.
+ * last[i] is the latest running sample at or before i, so a coasting loop keeps the colours of its last running cycle. */
+const TAU_UP_H = 15 / 60, TAU_DOWN_H = 40 / 60, FLOW_MIN = 0.03;
+function flowLevels(r) {
+  const S = r.series, t = r.t, N = t.length, on = { ref: (i) => S.frac[i] > 0.01, col: (i) => S.Qcol[i] > 1, ev: (i) => S.Qev[i] > 1 }, out = {};
+  for (const key in on) {
+    const L = new Float64Array(N), last = new Int32Array(N);
+    let j = -1;
+    for (let i = 0; i < N; i++) {
+      const o = on[key](i);
+      if (o) j = i;
+      last[i] = j;
+      if (i === 0) { L[0] = o ? 1 : 0; continue; }
+      const tgt = o ? 1 : 0, tau = tgt > L[i - 1] ? TAU_UP_H : TAU_DOWN_H;
+      L[i] = tgt + (L[i - 1] - tgt) * Math.exp(-(t[i] - t[i - 1]) / tau);
+    }
+    out[key] = L; out[key + "Last"] = last;
+  }
+  return out;
+}
+
 /* One plant SVG built once; update(i) moves it to output sample i without rebuilding (animations keep running). */
 /* ---------------------------------------------------------------- the animated plant (v6: cutaway devices, travelling fluid parcel)
  * Cutaways: collector absorber tube; tank inlets/outlets; shell-and-tube evaporator (refrigerant tube changing from liquid to
@@ -1956,6 +1988,17 @@ function plantScene(r) {
   el("rect", { x: 0, y: 0, width: W, height: H, fill: "#f7f8fa" }, svg);
   const sky = el("rect", { x: 0, y: 0, width: SKY_W, height: 250, fill: "#dcecff" }, svg);
   el("line", { x1: 0, x2: SKY_W, y1: 250, y2: 250, stroke: "#cfd6de" }, svg);
+  // night sky: twinkling stars and a crescent moon (the second circle is painted the sky colour), and a light label in the
+  // empty top-left corner, clear of the collector and its pipes
+  const nightG = el("g", { class: "nightsky" }, svg);
+  [[52, 64, 2], [122, 52, 2], [196, 46, 3], [250, 86, 2.5], [318, 112, 2], [24, 108, 2], [66, 150, 2.5], [40, 196, 2], [100, 224, 2],
+   [262, 160, 2], [300, 206, 2.5], [322, 24, 2], [214, 118, 2], [110, 94, 2], [236, 222, 2]]
+    .forEach(([x, y, rr], k) => { const s = el("circle", { cx: x, cy: y, r: rr / 2 + 0.4, fill: "#fff", class: "star" }, nightG); s.style.animationDelay = `${(k * 0.37) % 2.4}s`; });
+  el("circle", { cx: 282, cy: 52, r: 15, fill: "#f3eed8" }, nightG);
+  const moonCut = el("circle", { cx: 290, cy: 47, r: 13 }, nightG);
+  const nightLab = el("g", { class: "nightlab" }, svg);
+  el("rect", { x: 8, y: 8, width: 214, height: 24, rx: 6, fill: "rgba(10,18,40,0.55)" }, nightLab);
+  el("text", { x: 16, y: 25 }, nightLab).textContent = "Night: sun below the horizon";
   const focusLayer = el("g", { class: "focuslayer" }, svg);             // glow behind the device the cycle tracer is in
   const sunG = el("g", {}, svg);
   el("circle", { r: 20, fill: "#f2b705" }, sunG);
@@ -2117,15 +2160,21 @@ function plantScene(r) {
   }
 
   let cur = null;                                   // the cycle at the selected time (for the parcel colour)
+  const LV = flowLevels(r), coastCyc = {};          // visual flow levels, and the last running cycle while the refrigerant coasts down
+  const cycOf = (j) => (j in coastCyc ? coastCyc[j] : (coastCyc[j] = G.cycleAtSample(r, j)));
   function update(i) {
     const S = r.series, alt = S.alt[i], clock = S.clock[i], cyc = G.cycleAtSample(r, i), run = !!cyc;
     cur = cyc;
     // sky and sun
     const day = Math.max(0, Math.min(1, (alt + 6) / 20));
-    sky.setAttribute("fill", `rgb(${Math.round(30 + 190 * day)},${Math.round(40 + 196 * day)},${Math.round(80 + 175 * day)})`);
+    const skyCol = `rgb(${Math.round(30 + 190 * day)},${Math.round(40 + 196 * day)},${Math.round(80 + 175 * day)})`;
+    sky.setAttribute("fill", skyCol);
     const frac = (clock - si.sunrise) / (si.sunset - si.sunrise);
     const phi = sunAng(frac) * Math.PI / 180, sx = px + SUN_R * Math.sin(phi), sy = colY - SUN_R * Math.cos(phi);
-    sunG.setAttribute("transform", `translate(${sx.toFixed(1)} ${sy.toFixed(1)})`); sunG.style.opacity = alt > 0 ? 1 : 0.15;
+    sunG.setAttribute("transform", `translate(${sx.toFixed(1)} ${sy.toFixed(1)})`); sunG.style.display = alt > 0 ? "" : "none";
+    nightG.style.opacity = alt > 0 ? 0 : (1 - day).toFixed(2); moonCut.setAttribute("fill", skyCol);
+    nightLab.style.display = alt > 0 ? "none" : "";
+    FB.collector.classList.toggle("onsky", alt <= 0);                     // its label sits over the sky: make it light at night
     // collector angle: tracking faces the sun; fixed shows the tilt; a tracker without power stays where it was
     const trackAng = (k) => (S.alt[k] > 0 ? sunAng((S.clock[k] - si.sunrise) / (si.sunset - si.sunrise)) : 0);
     const frz = c.tracking ? r.info.faults.find(([k, a0, b0]) => (k === "collector" || k === "outage") && r.t[i] >= a0 && r.t[i] < b0) : null;
@@ -2144,40 +2193,47 @@ function plantScene(r) {
     tankBot.textContent = n > 1 ? `${wide ? "bottom " : ""}${r.layers[n - 1][i].toFixed(1)} C` : "";
     tankLab.textContent = `Tank ${c.tank_L} L, ${n > 1 ? "stratified" : "uniform"}: ${S.E_tank_kWh[i] >= 0 ? "+" : ""}${S.E_tank_kWh[i].toFixed(2)} kWh stored`;
     lossTxt.textContent = `loss ${S.Qloss[i].toFixed(0)} W`;
+    // flow levels: each loop fades in at start-up and coasts down after a stop (colours blend from grey, dashes slow down)
+    const lc = LV.col[i], le = LV.ev[i], lr = LV.ref[i];
+    const fadeOn = (p, on, speed, lvl) => { flowOn(p, on, speed); p.style.opacity = on ? Math.min(1, 0.15 + lvl).toFixed(2) : ""; };
     // collector loop
-    const mc = S.Qcol[i] > 1 ? 1 : 0, Tcol = Math.min(99, r.layers[n - 1][i] + S.Qcol[i] / (0.015 * c.area * 4186));
-    stroke(cIn, mc ? tempColour(r.layers[n - 1][i]) : PH.off, 5, mc ? 1 : 0);
-    stroke(cOut, mc ? tempColour(Tcol) : PH.off, 5, mc ? 1 : 0);
-    absorber.setAttribute("stroke", mc ? tempColour(Tcol) : "#6f7782"); flowOn(absorber, true, mc ? 1 : 0); absorber.style.animationPlayState = mc ? "running" : "paused";
-    flowOn(tankIO.colOut, !!mc, 1);
-    // evaporator water side
-    const ev = S.Qev[i] > 1 ? Math.min(2.5, S.Qev[i] / 1500) : 0, Twin = r.layers[0][i], Twout = ev ? c.Te + 5 : Twin;
-    stroke(eIn, ev ? tempColour(Twin) : PH.off, 5, ev);
-    stroke(eOut, ev ? tempColour(Twout) : PH.off, 5, ev);
+    const mc = S.Qcol[i] > 1 || lc >= FLOW_MIN, Tcol = Math.min(99, r.layers[n - 1][i] + S.Qcol[i] / (0.015 * c.area * 4186));
+    stroke(cIn, mc ? mixColour(PH.off, tempColour(r.layers[n - 1][i]), lc) : PH.off, 5, mc ? lc : 0);
+    stroke(cOut, mc ? mixColour(PH.off, tempColour(Tcol), lc) : PH.off, 5, mc ? lc : 0);
+    absorber.setAttribute("stroke", mc ? mixColour("#6f7782", tempColour(Tcol), lc) : "#6f7782"); flowOn(absorber, true, mc ? lc : 0); absorber.style.animationPlayState = mc ? "running" : "paused";
+    fadeOn(tankIO.colOut, mc, lc, lc);
+    // evaporator water side (while coasting, at the last running sample's speed, slowed by the level)
+    const jEv = LV.evLast[i], evOn = S.Qev[i] > 1 || (le >= FLOW_MIN && jEv >= 0);
+    const ev = evOn ? Math.min(2.5, S.Qev[S.Qev[i] > 1 ? i : jEv] / 1500) * le : 0, Twin = r.layers[0][i], Twout = S.Qev[i] > 1 ? c.Te + 5 : Twin;
+    stroke(eIn, evOn ? mixColour(PH.off, tempColour(Twin), le) : PH.off, 5, ev);
+    stroke(eOut, evOn ? mixColour(PH.off, tempColour(Twout), le) : PH.off, 5, ev);
     shellGrad[0].setAttribute("stop-color", tempColour(Twin)); shellGrad[1].setAttribute("stop-color", tempColour(Twout));
-    eStreaks.forEach((s) => flowOn(s, !!ev, ev));
-    flowOn(tankIO.evOut, !!ev, ev); flowOn(tankIO.evIn, !!ev, ev);
-    // refrigerant: colour by phase, width by mass flow, dash speed by mass flow
-    const mf = S.mdot[i] * 1000, w = 3 + Math.min(9, mf / 2.2), sp = run ? Math.max(0.3, mf / 6) : 0;
-    const valve = S.valve[i] > 0.5;
-    if (run) {
-      stroke(r23, PH[phaseOf(cyc.s2)], w, sp); stroke(r3, PH[phaseOf(cyc.s3)], w, sp); stroke(r4, PH[phaseOf(cyc.s4)], w, sp); stroke(r1, PH[phaseOf(cyc.s1)], w, sp);
-      const fr = hxFractions(cyc), p3 = PH[phaseOf(cyc.s3)], p4 = PH[phaseOf(cyc.s4)];
-      paintTube(eTube, eSeg, eFlow, [fr.eL, fr.eB, fr.eS], [PH.liquid, PH["two-phase"], p3], true, sp);
-      paintTube(cTube, cSeg, cFlow, [fr.cS, fr.cB, Math.max(0.06, fr.cL)], [cyc.s4.x === null ? PH.superheated : p4, PH["two-phase"], PH.liquid], true, sp);
-      jets.forEach((j) => { j.setAttribute("stroke", p3); flowOn(j, valve, sp * 1.6); });
-      exh.forEach((j) => { j.setAttribute("stroke", p4); flowOn(j, valve, sp * 1.2); });
-      pStreak.setAttribute("stroke", PH.liquid); flowOn(pStreak, true, sp);
+    eStreaks.forEach((s) => fadeOn(s, evOn, ev, le));
+    fadeOn(tankIO.evOut, evOn, ev, le); fadeOn(tankIO.evIn, evOn, ev, le);
+    // refrigerant: colour by phase, width by mass flow, dash speed by mass flow; after a stop it keeps the last cycle's colours while coasting
+    const jr = run ? i : LV.refLast[i], dcyc = run ? cyc : (lr >= FLOW_MIN && jr >= 0 ? cycOf(jr) : null), flow = !!dcyc;
+    const mf = flow ? S.mdot[jr] * 1000 : 0, w = flow ? 4 + (Math.min(9, mf / 2.2) - 1) * lr : 4, sp = flow ? Math.max(0.3, mf / 6) * lr : 0;
+    const valve = flow && S.valve[jr] > 0.5, mx = (col) => mixColour(PH.off, col, lr);
+    if (flow) {
+      stroke(r23, mx(PH[phaseOf(dcyc.s2)]), w, sp); stroke(r3, mx(PH[phaseOf(dcyc.s3)]), w, sp); stroke(r4, mx(PH[phaseOf(dcyc.s4)]), w, sp); stroke(r1, mx(PH[phaseOf(dcyc.s1)]), w, sp);
+      const fr = hxFractions(dcyc), p3 = PH[phaseOf(dcyc.s3)], p4 = PH[phaseOf(dcyc.s4)];
+      paintTube(eTube, eSeg, eFlow, [fr.eL, fr.eB, fr.eS], [PH.liquid, PH["two-phase"], p3].map(mx), true, sp);
+      paintTube(cTube, cSeg, cFlow, [fr.cS, fr.cB, Math.max(0.06, fr.cL)], [dcyc.s4.x === null ? PH.superheated : p4, PH["two-phase"], PH.liquid].map(mx), true, sp);
+      [...eFlow, ...cFlow].forEach((p) => (p.style.opacity = Math.min(1, 0.15 + lr).toFixed(2)));
+      jets.forEach((j) => { j.setAttribute("stroke", p3); fadeOn(j, valve, sp * 1.6, lr); });
+      exh.forEach((j) => { j.setAttribute("stroke", p4); fadeOn(j, valve, sp * 1.2, lr); });
+      pStreak.setAttribute("stroke", PH.liquid); fadeOn(pStreak, true, sp, lr);
     } else {
       for (const p of [r23, r3, r4, r1]) stroke(p, PH.off, 4, 0);
       paintTube(eTube, eSeg, eFlow, [1, 0, 0], [PH.off, PH.off, PH.off], false, 0);
       paintTube(cTube, cSeg, cFlow, [1, 0, 0], [PH.off, PH.off, PH.off], false, 0);
       [...jets, ...exh, pStreak].forEach((j) => flowOn(j, false));
     }
-    const fanOn = run && !(S.fmask[i] & (1 << G.FAULT_KINDS.indexOf("condenser")));
-    airGrad[1].setAttribute("stop-color", tempColour(S.Ta[i], 0, 60)); airGrad[0].setAttribute("stop-color", tempColour(run ? Math.min(cyc.Tc, S.Ta[i] + 8) : S.Ta[i], 0, 60));
-    air.forEach((a) => flowOn(a, fanOn, Math.max(0.6, S.Qc[i] / 1500)));
-    spin(rotorSpin, run && valve ? S.Wt[i] / 60 : 0); spin(impSpin, run ? S.Wp[i] / 10 : 0); spin(fanSpin, fanOn ? S.Qc[i] / 800 : 0);
+    // rotors spin up and coast down with the flow
+    const fanOn = flow && !(S.fmask[i] & (1 << G.FAULT_KINDS.indexOf("condenser")));
+    airGrad[1].setAttribute("stop-color", tempColour(S.Ta[i], 0, 60)); airGrad[0].setAttribute("stop-color", tempColour(flow ? Math.min(dcyc.Tc, S.Ta[i] + 8) : S.Ta[i], 0, 60));
+    air.forEach((a) => fadeOn(a, fanOn, Math.max(0.6, S.Qc[jr] / 1500) * lr, lr));
+    spin(rotorSpin, valve ? S.Wt[jr] / 60 * lr : 0); spin(impSpin, flow ? S.Wp[jr] / 10 * lr : 0); spin(fanSpin, fanOn ? S.Qc[jr] / 800 * lr : 0);
     gen.textContent = run ? `W_net ${S.Wnet[i].toFixed(0)} W` : "";
     heatOut.replaceChildren(...[run ? `${(S.Qc[i] / 1000).toFixed(2)} kW to the air` : "idle", `air ${S.Ta[i].toFixed(1)} C`].map((l, j) => { const ts = document.createElementNS(NS, "tspan"); ts.setAttribute("x", cX + cW); ts.setAttribute("dy", j ? 15 : 0); ts.textContent = l; return ts; }));
     pumpLab.textContent = run ? `${S.Wp[i].toFixed(0)} W, ${mf.toFixed(1)} g/s` : "off";

@@ -112,6 +112,12 @@ body.v2 #main{max-width:1680px;margin:0 auto;padding:22px 26px 60px}
 .plantsvg2 .faillab{font-size:12px;font-weight:800;fill:#c8332f;letter-spacing:.04em;paint-order:stroke;stroke:#fff;stroke-width:3px}
 .plantsvg2 .failbanner rect{fill:#c8332f}.plantsvg2 .failbanner text{font-size:13.5px;font-weight:750;fill:#fff}
 @keyframes failblink{50%{stroke-opacity:.35}}
+/* night sky: twinkling stars, a light label, and failure labels that sit over the dark sky */
+.plantsvg2 .star{animation:twinkle 2.4s ease-in-out infinite}
+@keyframes twinkle{50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){.plantsvg2 .star{animation:none}}
+.plantsvg2 .nightlab text{font-size:13px;font-weight:600;fill:#eef2fb}
+.plantsvg2 .failbox.onsky .faillab{fill:#ffd2cf;stroke:rgba(120,20,20,.85)}
 
 /* v3: welcome page and tutorial */
 .hometop{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.hometop h1{margin-bottom:0}

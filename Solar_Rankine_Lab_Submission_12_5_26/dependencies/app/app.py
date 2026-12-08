@@ -23,6 +23,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
 from core import game as G
 from core import tutorial as TUT
@@ -205,9 +206,11 @@ def close_popup():
     SS.popup = None
 
 
-@st.dialog("Physically impossible", width="large")
+@st.dialog("Physically impossible", width="large", on_dismiss=close_popup)
 def popup_dialog():
     p = SS.popup
+    if p is None:            # a button inside the dialog cleared the pop-up: redraw the whole page so it closes
+        st.rerun()
     title = {"input": "This setting is not physically possible", "blocked": "Fix these settings before running",
              "outcome": "The run shows a problem"}[p["kind"]]
     st.subheader(title)
@@ -325,7 +328,7 @@ def replay(mode, diff, e):
 
 
 def start_tutorial():
-    """Tutorial: the Sandbox on a clear summer day in Basic, with the step panel on the right."""
+    """Tutorial: the Sandbox on a clear summer day in Basic, with the step card floating over the page."""
     SS.difficulty = "basic"
     start_play(None, Scenario("summer", "best", 40.0))
     SS.tut_on, SS.tut, SS.tut_base = True, 0, None
@@ -352,10 +355,20 @@ def tutorial_fill(text: str) -> str:
     return text.format(**P)
 
 
+SPOT_JS = (Path(__file__).parent / "core" / "tutorial_spot.js").read_text(encoding="utf-8")
+# The step card floats over the dimmed page, like the website's tutorial (tutorial_spot.js picks the corner away from the spotlit part).
+TUT_CSS = """<style>
+.st-key-tut_panel { position: fixed !important; z-index: 1000060; width: min(410px, 92vw) !important; max-height: 64vh;
+  overflow-y: auto; box-shadow: 0 10px 34px rgba(0,0,0,.45); border-radius: 12px; right: 18px; bottom: 18px; }
+</style>"""
+
+
 def tutorial_panel():
     i, n = SS.tut, len(TUT.STEPS)
     stp = TUT.STEPS[i]
-    with st.container(border=True):
+    st.html(TUT_CSS)
+    with st.container(border=True, key="tut_panel"):
+        components.html("<script>" + SPOT_JS.replace("__SPEC__", json.dumps(TUT.spot_for(stp, i))) + "</script>", height=0)
         st.caption(f"Tutorial · step {i + 1} of {n}")
         st.markdown(f"#### {stp['title']}")
         if stp["where"]:
@@ -522,14 +535,14 @@ def controls():
         if ch:
             sb.info(f"{len(ch)} setting(s) changed. Press Run to see the effect.")
     a, b, c = sb.columns(3)
-    a.button("Run", type="primary", on_click=do_run, width="stretch")
+    a.button("Run", key="run_btn", type="primary", on_click=do_run, width="stretch")
     b.button("Undo run", on_click=undo_run, disabled=not SS.history, width="stretch")
     c.button("Reset", on_click=lambda: load_widgets(G.default_config(SS.difficulty, SS.scenario)), width="stretch")
 
 
 def briefing_panel():
     sc = SS.scenario
-    with st.expander(f"Scenario briefing: {sc.label}", expanded=SS.mode is not None):
+    with st.container(key="tut_brief"), st.expander(f"Scenario briefing: {sc.label}", expanded=SS.mode is not None):
         st.table(pd.DataFrame(briefing_rows(sc), columns=["", "Value"]).set_index(""))
         if SS.mode:
             st.markdown(f"**Goal.** {G.MODES[SS.mode]['goal']}")
@@ -599,8 +612,31 @@ def trace_controls(r, key):
     a, b = st.columns([4, 1])
     with a:
         i0 = time_pick(r, f"{key}_t", "Moment to trace on the T-s diagram (Trace the cycle)")
-    sp = b.segmented_control("Trace speed", list(SPEEDS), default="1×", key=f"{key}_speed") or "1×"
+    # a dropdown fits the narrow column at any zoom (three buttons side by side were cut off)
+    sp = b.selectbox("Trace speed", list(SPEEDS), index=1, key=f"{key}_speed") or "1×"
     return i0, SPEEDS[sp]
+
+
+FIT_JS = (Path(__file__).parent / "core" / "fit_chart.js").read_text(encoding="utf-8")
+
+
+FIT_CSS = f"""<style>
+[class*="st-key-fit_"] {{ width: {CW.DESIGN_W}px !important; min-width: {CW.DESIGN_W}px; flex: 0 0 auto !important; transform-origin: 0 0; }}
+[class*="st-key-fitwrap_"] {{ overflow: hidden; }}
+</style>"""
+
+
+def fitted_chart(fig, key):
+    """A cutaway chart drawn at its design width and scaled as one picture (text included) to fit the column.
+
+    Streamlit sizes a chart to its parent, so the chart sits in a parent of fixed design width (fit_*) and
+    fit_chart.js scales that parent to the column (fitwrap_*)."""
+    st.html(FIT_CSS)
+    with st.container(key=f"fitwrap_{key}"):
+        with st.container(key=f"fit_{key}"):
+            st.plotly_chart(fig, width=CW.DESIGN_W, height=int(fig.layout.height), key=key, theme=None,
+                            config={"displayModeBar": False, "responsive": False})
+    components.html(f"<script>{FIT_JS}</script>", height=0)
 
 
 def plant_tab(r, H):
@@ -608,8 +644,8 @@ def plant_tab(r, H):
                "Press **Trace the cycle** (or one step) to follow a yellow parcel of R-134a around the loop while the T-s diagram traces the same step; press **Play the day** to run the day. "
                "For a larger view, hover the chart and press the full-screen button at its top right.")
     i0, speed = trace_controls(r, "plant")
-    st.plotly_chart(cutaway_fig(r, H, i0, speed, "full"), width="stretch", key="plant", theme=None, config={"displayModeBar": False})
-    st.markdown(CW.LEGEND_MD, unsafe_allow_html=True)
+    fitted_chart(cutaway_fig(r, H, i0, speed, "full"), "plant")
+    st.container(key="tut_legend").markdown(CW.LEGEND_MD, unsafe_allow_html=True)
 
 
 def devices_tab(r):
@@ -647,7 +683,7 @@ def devices_tab(r):
 def ts_tab(r):
     i, speed = trace_controls(r, "ts")
     cyc = V.cycle_at_sample(r, i)
-    st.plotly_chart(cutaway_fig(r, span_h(r), i, speed, "ts"), width="stretch", key="tsfig", theme=None, config={"displayModeBar": False})
+    fitted_chart(cutaway_fig(r, span_h(r), i, speed, "ts"), "tsfig")
     if cyc is None:
         st.info("The plant is idle at this time.")
         return
@@ -712,18 +748,16 @@ def page_play():
         top[3].metric("Best", FMT[SS.mode](best["score"]) if best else "none yet")
     controls()
     briefing_panel()
-    main, side = st.columns([3, 1])
-    with side:
-        if SS.tut_on:
-            tutorial_panel()
-        summary_panel()
-        if SS.mode:
-            st.markdown("#### Scoreboard")
-            scoreboard(compact=True)
+    if SS.tut_on:
+        tutorial_panel()                     # a floating card (fixed position), so where it is called does not matter
+    # the results use the full page width (the plant gets ~1000 px instead of 720); the change summary and the
+    # scoreboard follow below the result tabs
+    main = st.container()
     with main:
         r = SS.run
         if r is None:
             st.info("Read the briefing, adjust the settings and press Run." if SS.mode else "Press Run to simulate the day.")
+            below_results()
             return
         if SS.mode:
             s = SS.score
@@ -732,42 +766,62 @@ def page_play():
         if r.windows:
             failure_panel(r)
         x = G.headline(r)
-        c = st.columns(6)
+        c = st.container(key="tut_results").columns(6)
         c[0].metric("Total net work", f"{x['total_kWh']:.2f} kWh", f"whole {r.scenario.hours:.0f} h run" if r.windows else "sunrise to next sunrise", delta_color="off")
         c[1].metric("Peak net power", f"{x['peak_W']:.0f} W")
         c[2].metric("Heat collected", f"{x['heat_in_kWh']:.1f} kWh", f"lost {x['heat_lost_kWh']:.2f} kWh", delta_color="off")
         c[3].metric("After sunset", f"{x['after_sunset_h']:.1f} h", f"{x['after_sunset_kWh']:.2f} kWh", delta_color="off")
         c[4].metric("Cycle efficiency", f"{x['eta_cycle']*100:.2f} %", f"solar to work {x['eta_daily']*100:.2f} %", delta_color="off")
         c[5].metric("Collector / 2nd law", f"{x['eta_collector']*100:.0f} % / {x['eta_II']*100:.0f} %")
+        warn_box = st.container(key="tut_warn")
         for lvl, txt in G.outcome_warnings(r):
-            getattr(st, lvl)(txt)
+            getattr(warn_box, lvl)(txt)
         H = span_h(r)
-        tabs = st.tabs(["Plant", "Devices", "T-s diagram", "Energy balance", "Storage", "Day plots", "Data"])
-        with tabs[0]:
-            plant_tab(r, H)
-        with tabs[1]:
-            devices_tab(r)
-        with tabs[2]:
-            ts_tab(r)
-        with tabs[3]:
-            energy_tab(r)
-        with tabs[4]:
-            storage_tab(r)
-        with tabs[5]:
-            k = r.kpi_run if r.windows else r.kpi
-            when = f"over the {r.scenario.hours:.0f} h run" if r.windows else "on the scored day"
-            st.info(f"The sun sets how much heat the collector delivers; the tank warms until its top reaches the {r.config.T_start:g} C start temperature, then the pump starts and "
-                    f"the turbine produces power. The plant ran {k['run_hours']:.1f} h {when}, {k['night_run_hours']:.1f} h of it after sunset on stored heat. "
-                    "Net power = turbine - pump; it stays roughly constant at full flow because the boiler and condenser are held at their set points"
-                    + (f", except when warm air forces the condenser above its set point ({k['float_hours']:.1f} h)." if k["float_hours"] > 0.1 else "."))
-            st.plotly_chart(V.day_plots(r, H), width="stretch", key="days")
-            st.caption("Shaded bands: night" + ("; red bands: equipment failures." if r.windows else "."))
-        with tabs[6]:
-            df = pd.DataFrame({"t_h_after_sunrise": r.t, **{k: v for k, v in r.series.items()}})
-            for j in range(r.layers.shape[0] if r.layers.shape[0] > 1 else 0):
-                df[f"T_layer{j+1}"] = r.layers[j]
-            st.dataframe(df.iloc[::6].round(3), hide_index=True)
-            st.download_button("Download full data (CSV)", df.to_csv(index=False), "solar_rankine_run.csv", "text/csv")
+        # The tabs track which one is open and rerun when you switch, so only the open tab is drawn: a click or a
+        # setting change then skips the six hidden tabs (and the large plant animation unless the Plant tab is open).
+        tabs = st.container(key="tut_tabs").tabs(["Plant", "Devices", "T-s diagram", "Energy balance", "Storage", "Day plots", "Data"],
+                                                 key="result_tab", on_change="rerun")
+        draw = [lambda: plant_tab(r, H), lambda: devices_tab(r), lambda: ts_tab(r), lambda: energy_tab(r), lambda: storage_tab(r),
+                lambda: day_plots_tab(r, H), lambda: data_tab(r)]
+        for tab, fn in zip(tabs, draw):
+            if tab.open:
+                with tab:
+                    fn()
+    below_results()
+
+
+def below_results():
+    """The change summary (and in a game mode the scoreboard) under the results."""
+    st.divider()
+    if SS.mode:
+        a, b = st.columns([3, 2], gap="large")
+        with a, st.container(key="tut_summary"):
+            summary_panel()
+        with b:
+            st.markdown("#### Scoreboard")
+            scoreboard(compact=True)
+    else:
+        with st.container(key="tut_summary"):
+            summary_panel()
+
+
+def day_plots_tab(r, H):
+    k = r.kpi_run if r.windows else r.kpi
+    when = f"over the {r.scenario.hours:.0f} h run" if r.windows else "on the scored day"
+    st.info(f"The sun sets how much heat the collector delivers; the tank warms until its top reaches the {r.config.T_start:g} C start temperature, then the pump starts and "
+            f"the turbine produces power. The plant ran {k['run_hours']:.1f} h {when}, {k['night_run_hours']:.1f} h of it after sunset on stored heat. "
+            "Net power = turbine - pump; it stays roughly constant at full flow because the boiler and condenser are held at their set points"
+            + (f", except when warm air forces the condenser above its set point ({k['float_hours']:.1f} h)." if k["float_hours"] > 0.1 else "."))
+    st.plotly_chart(V.day_plots(r, H), width="stretch", key="days")
+    st.caption("Shaded bands: night" + ("; red bands: equipment failures." if r.windows else "."))
+
+
+def data_tab(r):
+    df = pd.DataFrame({"t_h_after_sunrise": r.t, **{k: v for k, v in r.series.items()}})
+    for j in range(r.layers.shape[0] if r.layers.shape[0] > 1 else 0):
+        df[f"T_layer{j+1}"] = r.layers[j]
+    st.dataframe(df.iloc[::6].round(3), hide_index=True)
+    st.download_button("Download full data (CSV)", df.to_csv(index=False), "solar_rankine_run.csv", "text/csv")
 
 
 if SS.view == "welcome":

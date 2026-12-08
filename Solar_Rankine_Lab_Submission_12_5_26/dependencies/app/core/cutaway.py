@@ -32,6 +32,7 @@ STEP_NAMES = ["1 → 2  Pump", "2 → 3  Evaporator", "3 → 4  Turbine", "4 →
 STEP_HEADS = ["", ": heating and boiling at constant pressure", ": expansion", ": condensing at constant pressure"]
 INK, MUTED = "#191919", "#6b7480"
 W, H = 1100.0, 670.0
+DESIGN_W = 1100                       # figure width in px before the app scales it to the page
 
 Pt = Tuple[float, float]
 
@@ -116,6 +117,70 @@ def qbez(p0: Pt, p1: Pt, p2: Pt, n: int = 10) -> List[Pt]:
 def rgba(hexcol: str, a: float) -> str:
     h = hexcol.lstrip("#")
     return f"rgba({int(h[0:2], 16)},{int(h[2:4], 16)},{int(h[4:6], 16)},{a})"
+
+
+def _rgba4(col: str) -> Tuple[float, float, float, float]:
+    """'#rrggbb', 'rgb(..)', 'rgba(..)' or 'white' as (r, g, b, a)."""
+    col = col.strip()
+    if col == "white":
+        return 255.0, 255.0, 255.0, 1.0
+    if col.startswith("#"):
+        h = col.lstrip("#")
+        return float(int(h[0:2], 16)), float(int(h[2:4], 16)), float(int(h[4:6], 16)), 1.0
+    v = [float(x) for x in col[col.index("(") + 1: col.index(")")].split(",")]
+    return v[0], v[1], v[2], (v[3] if len(v) > 3 else 1.0)
+
+
+def mix(c_off: str, c_on: str, f: float) -> str:
+    """Blend from c_off (f = 0) to c_on (f = 1)."""
+    a, b = _rgba4(c_off), _rgba4(c_on)
+    f = max(0.0, min(1.0, f))
+    r_, g_, b_, al = (a[k] + (b[k] - a[k]) * f for k in range(4))
+    return f"rgba({r_:.0f},{g_:.0f},{b_:.0f},{al:.2f})"
+
+
+def fade(col: str, f: float) -> str:
+    """The same colour with its opacity scaled by f."""
+    r_, g_, b_, al = _rgba4(col)
+    return f"rgba({r_:.0f},{g_:.0f},{b_:.0f},{al * max(0.0, min(1.0, f)):.2f})"
+
+
+# Visual flow fade (the physics is unchanged): flow builds up over about 15 min at start-up and coasts down over about 40 min.
+TAU_UP_H, TAU_DOWN_H = 15 / 60, 40 / 60
+FLOW_MIN = 0.03                       # below this level a loop is drawn as stopped
+
+
+def flow_levels(r: PlantResult) -> Dict[str, np.ndarray]:
+    """0-1 drawing level per output sample for the refrigerant loop, the collector loop and the evaporator water loop."""
+    S, t = r.series, r.t
+    on = {"ref": np.asarray(S["frac"]) > 0.01, "col": np.asarray(S["Qcol"]) > 1, "ev": np.asarray(S["Qev"]) > 1}
+    out = {}
+    for key, o in on.items():
+        L = np.zeros(len(t))
+        L[0] = 1.0 if o[0] else 0.0
+        for i in range(1, len(t)):
+            tgt = 1.0 if o[i] else 0.0
+            tau = TAU_UP_H if tgt > L[i - 1] else TAU_DOWN_H
+            L[i] = tgt + (L[i - 1] - tgt) * math.exp(-(t[i] - t[i - 1]) / tau)
+        out[key] = L
+    last, j = np.full(len(t), -1), -1
+    for i in range(len(t)):
+        if on["ref"][i]:
+            j = i
+        last[i] = j
+    out["last_run"] = last
+    return out
+
+
+def sky_rgb(day: float) -> Tuple[int, int, int]:
+    return int(30 + 190 * day), int(40 + 196 * day), int(80 + 175 * day)
+
+
+# fixed star field in the sky panel (x, y, size), clear of the collector, the moon and the night label (top-left corner);
+# the website (viz.js) uses the same stars
+STARS = [(52, 64, 2), (122, 52, 2), (196, 46, 3), (250, 86, 2.5), (318, 112, 2), (24, 108, 2), (66, 150, 2.5), (40, 196, 2), (100, 224, 2),
+         (262, 160, 2), (300, 206, 2.5), (322, 24, 2), (214, 118, 2), (110, 94, 2), (236, 222, 2)]
+MOON = (282.0, 52.0)
 
 
 # ------------------------------------------------------------------ thermodynamics of the drawing
@@ -324,8 +389,25 @@ class _Builder:
         self.g = _Geo(r)
         self.full = layout == "full"
         self.n = r.layers.shape[0]
-        self.angle = [0.0, 0.0, 0.0]
+        self.lv = flow_levels(r)
+        self._coast = {}
+        self.reset_motion()
         self.ts_xa, self.ts_ya = ("x2", "y2") if self.full else ("x", "y")
+
+    def reset_motion(self):
+        """Rotor angles and how far the flow dots have travelled (in frames at full flow)."""
+        self.angle = [0.0, 0.0, 0.0]
+        self.ph = {"col": 0.0, "ev": 0.0, "ref": 0.0}
+
+    def coast_state(self, i: int):
+        """The last running cycle before sample i, used to draw the refrigerant coasting down after a stop."""
+        j = int(self.lv["last_run"][i])
+        if j < 0:
+            return None, None, -1
+        if j not in self._coast:
+            cyc = cycle_at_sample(self.r, j)
+            self._coast[j] = (cyc, hx_fractions(cyc) if cyc else None)
+        return self._coast[j] + (j,)
 
     # ---- per-sample state
     def state(self, i: int):
@@ -386,25 +468,44 @@ class _Builder:
         wref = 3 + min(9, mf / 2.2)
         valve = S["valve"][i] > 0.5
         F = faults_at_sample(r, i) if r.windows else []
-        fan_on = run and "condenser" not in F
+        # visual flow levels (fade in at start-up, coast down after a stop) and the last running cycle while coasting
+        lr, lc, le = (float(self.lv[q][i]) for q in ("ref", "col", "ev"))
+        dcyc, dfr, j_run = (cyc, fr, i) if run else self.coast_state(i)
+        if dcyc is None or lr < FLOW_MIN:
+            dcyc, lr = None, 0.0
+        flow = dcyc is not None
+        mc = mc or lc >= FLOW_MIN
+        ev = ev or le >= FLOW_MIN
+        fan_on = flow and "condenser" not in F
         traces = []
-        traces.append(_sc(x=[sx], y=[sy], mode="markers", marker=dict(size=40 if alt > 0 else 26, color="#f2b705" if alt > 0 else "rgba(242,183,5,0.15)",
-                                 line=dict(color="rgba(242,183,5,0.45)" if alt > 0 else "rgba(0,0,0,0)", width=8)), hoverinfo="skip", showlegend=False))
+        # night sky: stars and a crescent moon fade in as the sun goes down
+        day = max(0.0, min(1.0, (alt + 6) / 20))
+        night = 1.0 - day
+        sk = sky_rgb(day)
+        tw = [s * (0.75 + 0.25 * ((n_ + k) % 3) / 2) for n_, (_, _, s) in enumerate(STARS)]
+        traces.append(_sc(x=[p[0] for p in STARS], y=[p[1] for p in STARS], mode="markers", opacity=night if alt <= 0 else 0.0,
+                          marker=dict(size=tw, color="rgba(255,255,255,0.9)", line=dict(width=0)), hoverinfo="skip", showlegend=False))
+        traces.append(_sc(x=[MOON[0], MOON[0] + 8], y=[MOON[1], MOON[1] - 5], mode="markers", opacity=night if alt <= 0 else 0.0,
+                          marker=dict(size=[30, 26], color=["#f3eed8", f"rgb({sk[0]},{sk[1]},{sk[2]})"], line=dict(width=0)), hoverinfo="skip", showlegend=False))
+        traces.append(_sc(x=[sx] if alt > 0 else [None], y=[sy] if alt > 0 else [None], mode="markers",
+                          marker=dict(size=40, color="#f2b705", line=dict(color="rgba(242,183,5,0.45)", width=8)), hoverinfo="skip", showlegend=False))
         traces.append(_sc(x=[sx, g.px] if beam_on else [None], y=[sy, g.colY] if beam_on else [None], line=dict(color="#f2b705", width=3, dash="6px,6px"), **L))
         off = PH["off"]
-        traces.append(_tr((cin), line=dict(color=temp_colour(r.layers[-1, i]) if mc else off, width=5), **L))
-        traces.append(_tr((cout), line=dict(color=temp_colour(Tcol) if mc else off, width=5), **L))
-        traces.append(_tr((g.eIn), line=dict(color=temp_colour(Twin) if ev else off, width=5), **L))
-        traces.append(_tr((g.eOut), line=dict(color=temp_colour(Twout) if ev else off, width=5), **L))
+        traces.append(_tr((cin), line=dict(color=mix(off, temp_colour(r.layers[-1, i]), lc) if mc else off, width=5), **L))
+        traces.append(_tr((cout), line=dict(color=mix(off, temp_colour(Tcol), lc) if mc else off, width=5), **L))
+        traces.append(_tr((g.eIn), line=dict(color=mix(off, temp_colour(Twin), le) if ev else off, width=5), **L))
+        traces.append(_tr((g.eOut), line=dict(color=mix(off, temp_colour(Twout), le) if ev else off, width=5), **L))
         traces.append(_sc(x=[p0[0], p1[0]], y=[p0[1], p1[1]], line=dict(color=f"rgba(244,114,48,{0.25 + 0.75 * e:.2f})" if S["G"][i] > 1 else "#9aa3b2", width=16), **L))
         ab = [(g.px - (hw - 5) * math.cos(a) - 2 * math.sin(a), g.colY - (hw - 5) * math.sin(a) + 2 * math.cos(a)),
               (g.px + (hw - 5) * math.cos(a) - 2 * math.sin(a), g.colY + (hw - 5) * math.sin(a) + 2 * math.cos(a))]
-        traces.append(_tr((ab), line=dict(color=temp_colour(Tcol) if mc else "#6f7782", width=3), **L))
-        # refrigerant pipes and the two heat-exchanger tubes, each painted by phase
-        if run:
-            cols = [PH[phase_of(cyc.s2)], PH[phase_of(cyc.s3)], PH[phase_of(cyc.s4)], PH[phase_of(cyc.s1)]]
+        traces.append(_tr((ab), line=dict(color=mix("#6f7782", temp_colour(Tcol), lc) if mc else "#6f7782", width=3), **L))
+        # refrigerant pipes and the two heat-exchanger tubes, each painted by phase (blended towards grey while the flow builds up or coasts down)
+        if flow:
+            mf_d = S["mdot"][j_run] * 1000
+            wref = 4 + (min(9, mf_d / 2.2) - 1) * lr
+            cols = [mix(off, PH[phase_of(s)], lr) for s in (dcyc.s2, dcyc.s3, dcyc.s4, dcyc.s1)]
         else:
-            cols, wref = [off] * 4, 4
+            mf_d, cols, wref = 0.0, [off] * 4, 4
         for pts, col in zip([g.r23, g.r3, g.r4, g.r1], cols):
             traces.append(_tr((pts), line=dict(color=col, width=wref), **L))
 
@@ -415,16 +516,19 @@ class _Builder:
                 out.append(_tr((seg or [None]), line=dict(color=col, width=7), **L))
                 f0 += f
             return out
-        if run:
-            p3, p4 = PH[phase_of(cyc.s3)], PH[phase_of(cyc.s4)]
-            traces += tube(g.eTube, [fr["eL"], fr["eB"], fr["eS"]], [PH["liquid"], PH["two-phase"], p3])
-            traces += tube(g.cTube, [fr["cS"], fr["cB"], max(0.06, fr["cL"])], [PH["superheated"] if cyc.s4.x is None else p4, PH["two-phase"], PH["liquid"]])
+        if flow:
+            p3, p4 = PH[phase_of(dcyc.s3)], PH[phase_of(dcyc.s4)]
+            ecols = [PH["liquid"], PH["two-phase"], p3]
+            ccols = [PH["superheated"] if dcyc.s4.x is None else p4, PH["two-phase"], PH["liquid"]]
+            traces += tube(g.eTube, [dfr["eL"], dfr["eB"], dfr["eS"]], [mix(off, x, lr) for x in ecols])
+            traces += tube(g.cTube, [dfr["cS"], dfr["cB"], max(0.06, dfr["cL"])], [mix(off, x, lr) for x in ccols])
         else:
             traces += tube(g.eTube, [1, 0, 0], [off] * 3) + tube(g.cTube, [1, 0, 0], [off] * 3)
-        # rotating parts: turbine rotor (8 blades), pump impeller (5), condenser fan (3)
-        rate_t = min(1.6, S["Wt"][i] / 220) if run and valve else 0.0
-        rate_p = min(1.6, S["Wp"][i] / 25) if run else 0.0
-        rate_f = min(1.6, S["Qc"][i] / 2500) if fan_on else 0.0
+        # rotating parts: turbine rotor (8 blades), pump impeller (5), condenser fan (3); they spin up and coast down with the flow
+        valve_d = S["valve"][j_run] > 0.5 if flow else False
+        rate_t = min(1.6, S["Wt"][j_run] / 220) * lr if flow and valve_d else 0.0
+        rate_p = min(1.6, S["Wp"][j_run] / 25) * lr if flow else 0.0
+        rate_f = min(1.6, S["Qc"][j_run] / 2500) * lr if fan_on else 0.0
         self.angle = [self.angle[0] + 17 * rate_t, self.angle[1] + 23 * rate_p, self.angle[2] + 29 * rate_f]
         blade = [(-3, -6), (7, -38), (3.5, -40.5), (0, -41), (-3.5, -40.5), (-7, -38), (-3, -6)]
         rotor = joined([rot(blade, self.angle[0] + 45 * b, g.tbX, g.tbY) for b in range(8)])
@@ -438,44 +542,50 @@ class _Builder:
         traces.append(_tr((fan), fill="toself", fillcolor="#0b9b77", line=dict(color="#0b9b77", width=1), **L))
         # moving flow markers (one trace, colour and size per point)
         px_, py_, pc_, ps_ = [], [], [], []
+        # distance travelled so far by each loop's dots, in frames at full flow; the dots slow down and fade with the flow level
+        ph = dict(self.ph)
+        self.ph = {"col": ph["col"] + (lc if mc else 0.0), "ev": ph["ev"] + (le if ev else 0.0), "ref": ph["ref"] + lr}
+        lvl = {"col": lc, "ev": le, "ref": lr}
 
-        def add(pts, gap, v, col, size, on=True):
+        def add(pts, gap, v, col, size, on=True, loop="ref"):
             if not on:
                 return
-            for p in dots_on(pts, gap, k * v):
-                px_.append(p[0]); py_.append(p[1]); pc_.append(col); ps_.append(size)
+            a_ = min(1.0, 0.15 + lvl[loop])
+            for p in dots_on(pts, gap, ph[loop] * v):
+                px_.append(p[0]); py_.append(p[1]); pc_.append(fade(col, a_)); ps_.append(size)
         w_col = "rgba(255,255,255,0.9)"
-        add(cin, 34, 9, w_col, 5, mc); add(cout, 34, 9, w_col, 5, mc); add(ab, 26, 7, "rgba(255,255,255,0.85)", 4, mc)
-        add([(g.tX + 20, g.yLow), (g.tX + 2, g.yLow)], 9, 4, w_col, 4, mc)
-        add(g.eIn, 34, 9, w_col, 5, ev); add(g.eOut, 34, 9, w_col, 5, ev)
-        add([(g.tX + g.tW - 20, g.ySup), (g.tX + g.tW - 2, g.ySup)], 9, 4, w_col, 4, ev); add([(g.tX + g.tW - 2, g.yLow), (g.tX + g.tW - 20, g.yLow)], 9, 4, w_col, 4, ev)
+        add(cin, 34, 9, w_col, 5, mc, "col"); add(cout, 34, 9, w_col, 5, mc, "col"); add(ab, 26, 7, "rgba(255,255,255,0.85)", 4, mc, "col")
+        add([(g.tX + 20, g.yLow), (g.tX + 2, g.yLow)], 9, 4, w_col, 4, mc, "col")
+        add(g.eIn, 34, 9, w_col, 5, ev, "ev"); add(g.eOut, 34, 9, w_col, 5, ev, "ev")
+        add([(g.tX + g.tW - 20, g.ySup), (g.tX + g.tW - 2, g.ySup)], 9, 4, w_col, 4, ev, "ev")
+        add([(g.tX + g.tW - 2, g.yLow), (g.tX + g.tW - 20, g.yLow)], 9, 4, w_col, 4, ev, "ev")
         for j, st in enumerate(g.eStreaks):                              # hot water weaving down between the tube passes
-            add(st, 22, 7, temp_colour(Twin + (Twout - Twin) * j / 4), 6, ev)
-        if run:
-            v = max(4.0, min(14.0, mf / 1.2))
+            add(st, 22, 7, temp_colour(Twin + (Twout - Twin) * j / 4), 6, ev, "ev")
+        if flow:
+            v = max(4.0, min(14.0, mf_d / 1.2))
             for pts in (g.r23, g.r3, g.r4, g.r1):
                 add(pts, 30, v, "rgba(255,255,255,0.85)", 4)
             f0 = 0.0
-            for f, kind in zip([fr["eL"], fr["eB"], fr["eS"]], ["l", "b", "v"]):
+            for f, kind in zip([dfr["eL"], dfr["eB"], dfr["eS"]], ["l", "b", "v"]):
                 if f > 0.004:
                     add(p_cut(g.eTube, f0, f0 + f), 11 if kind == "b" else 22, v * 0.8, "white", 5 if kind == "b" else 3.5)
                 f0 += f
             f0 = 0.0
-            for f, kind in zip([fr["cS"], fr["cB"], max(0.06, fr["cL"])], ["v", "b", "l"]):
+            for f, kind in zip([dfr["cS"], dfr["cB"], max(0.06, dfr["cL"])], ["v", "b", "l"]):
                 if f > 0.004:
                     add(p_cut(g.cTube, f0, min(1.0, f0 + f)), 11 if kind == "b" else 22, v * 0.8, "white", 5 if kind == "b" else 3.5)
                 f0 += f
             for j in g.jets:
-                add(j, 12, 6, p3, 6, valve)
+                add(j, 12, 6, p3, 6, valve_d)
             for j in g.exh:
-                add(j, 12, 5, p4, 5, valve)
+                add(j, 12, 5, p4, 5, valve_d)
             add(g.pStreak, 14, 5, PH["liquid"], 4.5)
         if fan_on:
-            Tw = min(cyc.Tc, S["Ta"][i] + 8)
+            Tw = min(dcyc.Tc, S["Ta"][i] + 8)
             for st in g.air:                                             # fresh air from the fan (right) warms across the coil (left)
-                for p in dots_on(st, 16, k * 6):
+                for p in dots_on(st, 16, ph["ref"] * 6):
                     f = (st[0][0] - p[0]) / (st[0][0] - st[1][0])
-                    px_.append(p[0]); py_.append(p[1]); pc_.append(temp_colour(S["Ta"][i] + (Tw - S["Ta"][i]) * f, 0, 60)); ps_.append(5)
+                    px_.append(p[0]); py_.append(p[1]); pc_.append(fade(temp_colour(S["Ta"][i] + (Tw - S["Ta"][i]) * f, 0, 60), min(1.0, 0.15 + lr))); ps_.append(5)
         traces.append(_sc(x=px_ or [None], y=py_ or [None], mode="markers", marker=dict(color=pc_ or ["white"], size=ps_ or [1], line=dict(width=0)),
                                  hoverinfo="skip", showlegend=False))
         # state dots 1-4 and the parcel
@@ -603,6 +713,10 @@ class _Builder:
         an = [A(g.SKY_W + 14, 22, col_txt, xanchor="left", font=dict(size=12, color=INK), bgcolor="rgba(255,255,255,0.88)", bordercolor="#e1e6ec", borderpad=4),
               A(W - 10, 22, f"<b>{clock_str(S['clock'][i])} solar time  ({r.t[i]:.1f} h after sunrise)</b>", xanchor="right", font=dict(size=12, color="white"),
                 bgcolor="rgba(16,35,63,0.82)", borderpad=5)]
+        night = S["alt"][i] <= 0
+        # light label on the dark night sky, with a dark halo so it reads on any sky colour
+        an.append(A(12, 12, "Night: sun below the horizon", xanchor="left", yanchor="top", font=dict(size=12, color="#eef2fb"),
+                    bgcolor="rgba(10,18,40,0.55)", borderpad=3) if night else _NOANN())
         wide = g.tW >= 105
         an.append(A(g.tX + g.tW / 2, g.tY + 14, f"<b>{'top ' if n > 1 and wide else ''}{r.layers[0, i]:.1f} C</b>", font=dict(size=12, color="white")))
         an.append(_NOANN())
@@ -630,7 +744,9 @@ class _Builder:
         for kf in FAIL_SLOTS:
             if kf in fb:
                 x0, y0, x1, y1, lab, lx, ly, anc = fb[kf]
-                an.append(A(lx, ly, f"<b>{lab}</b>", xanchor=anc, font=dict(size=12, color="#c8332f")))
+                on_sky = night and lx < g.SKY_W and ly < 250                # a label drawn over the dark night sky
+                an.append(A(lx, ly, f"<b>{lab}</b>", xanchor=anc, font=dict(size=12, color="#ffd2cf" if on_sky else "#c8332f"),
+                            **(dict(bgcolor="rgba(120,20,20,0.75)", borderpad=3) if on_sky else {})))
             else:
                 an.append(_NOANN())
         yb = 55
@@ -722,6 +838,28 @@ def _ts_range(cycles) -> Tuple[float, float]:
     return T0, S1
 
 
+class FastFramesFigure(go.Figure):
+    """A Figure whose animation frames stay plain dicts.
+
+    Plotly checks every property of every frame as a Figure is assembled: for the ~170 frames of the plant that is about
+    95 % of the build time (several seconds). The frames are built by this module, so the checks are skipped: they are
+    kept as dicts and added in to_dict(), which is what Streamlit and plotly.io read. .frames still returns Plotly
+    Frame objects (checked when read), for tests and other code that inspect the frames."""
+
+    def __init__(self, *args, raw_frames=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._raw_frames = raw_frames or []
+
+    def to_dict(self):
+        d = super().to_dict()
+        d["frames"] = self._raw_frames
+        return d
+
+    @property
+    def frames(self):
+        return tuple(go.Frame(f) for f in self._raw_frames)
+
+
 def plant_figure(r: PlantResult, hours: float, i0: int, speed: float = 1.0, layout: str = "full", height: Optional[int] = None) -> go.Figure:
     """The cutaway plant with the animated T-s diagram (layout 'full'), or the animated T-s diagram alone (layout 'ts').
 
@@ -752,7 +890,7 @@ def plant_figure(r: PlantResult, hours: float, i0: int, speed: float = 1.0, layo
         k += 1
     names_d = []
     if b.full:
-        b.angle = [0.0, 0.0, 0.0]
+        b.reset_motion()
         for q, i in enumerate(day_idx):
             cyc, fr, st = cyc_day[i]
             d, sh, an = b.frame(i, q, cyc, fr, st, None)
@@ -760,14 +898,14 @@ def plant_figure(r: PlantResult, hours: float, i0: int, speed: float = 1.0, layo
             names_d.append(nm)
             frames.append(dict(data=d, layout=dict(shapes=sh, annotations=an), name=nm))
     # the starting picture: the parcel at the pump at i0 (or the day frame if the plant is idle then)
-    b.angle = [0.0, 0.0, 0.0]
+    b.reset_motion()
     d0, sh0, an0 = b.frame(i0, 0, cyc0, fr0, st0, sched[0] if sched else None)
     static = b.static_traces()
     n_static = len(static)
     idx_dyn = list(range(n_static, n_static + len(d0)))
     for f in frames:
         f["traces"] = idx_dyn
-    fig = go.Figure(data=static + d0, frames=frames, _validate=False)
+    fig = FastFramesFigure(data=static + d0, raw_frames=frames)
     dur_c = int(round(95 / max(0.25, speed)))
     anim = lambda names, dur: [names, dict(mode="immediate", frame=dict(duration=dur, redraw=True), transition=dict(duration=0), fromcurrent=False)]
     loops_all = [nm for nm, _ in names_c] * 4
@@ -807,7 +945,8 @@ def plant_figure(r: PlantResult, hours: float, i0: int, speed: float = 1.0, layo
         if buttons_c:
             menus.append(dict(type="buttons", direction="left", x=0.0, y=1.0, xanchor="left", yanchor="top", pad=dict(t=0, r=6), showactive=True, active=0,
                               buttons=buttons_c + [pause], bgcolor="#f3f5f8"))
-    fig.update_layout(height=H_, shapes=sh0, annotations=an0, updatemenus=menus, showlegend=False, margin=dict(l=8, r=8, t=8, b=44 if b.full else 8),
+    # drawn at a fixed design size; the app scales the whole picture (text included) to fit the page, so labels never crowd
+    fig.update_layout(width=DESIGN_W, height=H_, autosize=False, shapes=sh0, annotations=an0, updatemenus=menus, showlegend=False, margin=dict(l=8, r=8, t=8, b=44 if b.full else 8),
                       plot_bgcolor="white", paper_bgcolor="white", font=dict(family="Inter, Arial, sans-serif"),
                       dragmode=False, hovermode=False)
     return fig
